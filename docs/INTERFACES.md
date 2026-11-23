@@ -1,33 +1,30 @@
-# 核心接口清单
+# 核心接口与实现
 
-Java 包名直接对应 `src/` 的一级业务目录。公共接口签名保持既有定义；新增实现类通过构造注入依赖。
+业务包名对应 `src/` 的一级目录。以下实现均为当前集成分支的可调用生产类，存储均为内存实现。
 
-| 接口 | 文件 | 方法与约定 | 负责模块 |
+| 契约 | 方法 | 正式实现 | 约定 |
 |---|---|---|---|
-| `UserRepository` | `src/user/UserRepository.java` | `Optional<User> findById(String id)`、`User save(User user)`；只做数据访问 | 用户 |
-| `WindowAccessPolicy` | `src/user/WindowAccessPolicy.java` | `boolean canAccess(User user, DishDefinition dish)`；通过菜品所需组和用户组成员关系判断 | 用户与权限 |
-| `OrderService` | `src/order/OrderService.java` | `Order submit(User, DishType, BigDecimal, ResourceRequirement)`；输入校验失败可抛 `IllegalArgumentException`，业务拒绝可抛 `OrderRejectedException` | 订单 |
-| `OrderRepository` | `src/order/OrderRepository.java` | `Optional<Order> findById(String)`、`Order save(Order)`、`List<Order> findByStatus(OrderStatus)`；不承担调度 | 订单 |
-| `WorkloadCalculator` | `src/order/WorkloadCalculator.java` | `BigDecimal estimatedMinutes(BigDecimal amount, int chefCount)`，并提供订单重载；金额和人数必须为正数 | 订单 |
-| `ResourceAllocator` | `src/resource/ResourceAllocator.java` | `Optional<ResourceAllocation> tryAllocate(Order, List<Window>)`；无完整可行分配时返回 empty，不做部分占用 | 资源 |
-| `ResourceManager` | `src/resource/ResourceManager.java` | 查询可用窗口、原子预留/释放资源、读取厨师和窗口状态；实现负责说明未知 ID 与重复释放语义 | 资源 |
-| `WindowRepository` | `src/resource/WindowRepository.java` | 按 ID、菜品类型查询或列出窗口；只做数据访问 | 资源 |
-| `SchedulerService` | `src/scheduling/SchedulerService.java` | `enqueue(Order)`、`waitingOrders()`、`scheduleAvailableOrders()`；不处理登录或身份认证 | 调度 |
-| `SchedulingStrategy` | `src/scheduling/SchedulingStrategy.java` | `List<Order> orderWaitingOrders(List<Order>)`；策略由系统选择，用户不指定 | 调度 |
-| `SimulationClock` | `src/simulation/SimulationClock.java` | `Instant now()`；仿真时间推进尚未实现 | 仿真 |
+| `UserRepository` | `Optional<User> findById(String id)`、`User save(User user)` | `InMemoryUserRepository` | 按用户 ID 更新；拒绝空用户/空白 ID |
+| `WindowAccessPolicy` | `boolean canAccess(User user, DishDefinition dish)` | `DefaultWindowAccessPolicy` | 菜品无组要求则开放，否则要求用户组成员资格 |
+| `OrderService` | `Order submit(User, DishType, BigDecimal, ResourceRequirement)` | `DefaultOrderService` | 非法参数抛 `IllegalArgumentException`；身份、权限、菜品或静态容量拒绝抛 `OrderRejectedException` |
+| `OrderRepository` | `Optional<Order> findById(String)`、`Order save(Order)`、`List<Order> findByStatus(OrderStatus)` | `InMemoryOrderRepository` | 保存不可变订单快照，状态查询按插入顺序返回不可变列表 |
+| `WorkloadCalculator` | `BigDecimal estimatedMinutes(BigDecimal amount, int chefCount)`；订单重载 | `DefaultWorkloadCalculator` | DECIMAL128 精度，正金额/正人数 |
+| `WindowRepository` | `Optional<Window> findById(String)`、`List<Window> findByDishType(DishType)`、`List<Window> findAll()` | `InMemoryWindowRepository` | 配置快照，不保存实时状态 |
+| `ResourceManager` | `availableWindows()`、`reserve(...)`、`release(ResourceAllocation)`、状态查询 | `InMemoryResourceManager` | 同步原子预约；失败不部分占用；释放凭据要求同一个对象实例 |
+| `ResourceAllocator` | `Optional<ResourceAllocation> tryAllocate(Order, List<Window>)` | `DefaultResourceAllocator` | 只从订单菜品候选窗口完整分配，不处理调度优先级 |
+| `SchedulingStrategy` | `List<Order> orderWaitingOrders(List<Order>)` | `FifoSchedulingStrategy` | 由系统选择 FIFO；暂时资源不足时保留等待 |
+| `SchedulerService` | `enqueue(Order)`、`waitingOrders()`、`scheduleAvailableOrders()` | `DefaultSchedulerService` | 订单状态写回共享 Repository；分配成功后回调仿真器 |
+| `SimulationClock` | `Instant now()` | `ManualSimulationClock` | 仅显式推进时间 |
 
-## 对象调用规则
+## 生命周期和异常
 
-- `Order.transitionTo(OrderStatus)` 返回新的不可变订单；非法状态迁移抛 `IllegalStateException`。
-- `ResourceRequirement` 在构造时拒绝非正厨师数。
-- `DishDefinition`、`Window`、`ResourceAllocation` 对数组或集合做防御性复制。
-- `User` 在构造时复制用户组成员关系；湖南组常量是 `UserGroup.HUNAN`。
-- `Chef` 身份与窗口归属固定；厨师状态由资源管理实现负责维护。
+- 合法状态转换通过 `Order.transitionTo` 产生新订单，调用者必须保存返回对象。
+- 订单提交先保存 `CREATED`，再调用 `enqueue`。调度器将其保存为 `WAITING`，资源分配后保存 `ALLOCATED`；仿真器保存 `IN_PROGRESS` 和 `COMPLETED`。
+- 暂时资源不足不属于拒单，订单停留在等待队列。永久超容量在订单服务中拒绝。
+- 调度器启动回调异常时释放原分配并尝试持久化 `CANCELLED`，原异常继续抛出，清理异常作为 suppressed exception。
+- 仿真完成保存异常时尝试取消订单并释放原分配。`InMemoryOrderRepository` 本身不做失败注入；外部持久化实现需保持同等事务语义。
+- `SimulationRunner` 保存从分配器收到的原始 `ResourceAllocation`，完成或取消时把该对象直接交给同一个 `ResourceManager.release`。
 
-## A 组现有实现
+## 共享依赖约定
 
-- `InMemoryUserRepository` 与 `InMemoryOrderRepository` 使用 ID 索引的 `LinkedHashMap`；订单状态查询按保存顺序返回不可变快照。
-- `DefaultWindowAccessPolicy` 通过 `DishDefinition.requiredGroup()` 与用户的 `groups()` 做通用成员关系判断。
-- `DefaultWorkloadCalculator` 使用 `MathContext.DECIMAL128` 计算正金额除以正厨师数。
-- `DefaultOrderService` 构造方法注入用户/订单 Repository、访问策略、调度服务、仿真时钟和菜品定义集合。订单保存后调用 `enqueue`，再查询并返回可能已更新的状态。
-- B 组的 `ResourceAllocator`/`ResourceManager` 和 C 组的 `SchedulerService`/`SimulationClock` 仍由对应组实现；A 未代做这些业务。
+应用入口共享单个 `OrderRepository`、`ResourceManager` 和 `SimulationClock`。不得为订单服务、调度器、仿真器分别创建副本。所有跨模块服务使用构造器注入；`CanteenApplication` 不实现业务策略。

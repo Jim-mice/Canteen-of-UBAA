@@ -10,7 +10,7 @@ public record DishDefinition(DishType type, String name, int windowCount, int to
         if (type == null || name == null || name.isBlank() || requiredGroup == null || chefsPerWindow == null
                 || windowCount < 1 || totalChefCount < 1 || chefsPerWindow.length != windowCount
                 || java.util.Arrays.stream(chefsPerWindow).anyMatch(n -> n < 1)
-                || java.util.Arrays.stream(chefsPerWindow).sum() != totalChefCount)
+                || java.util.Arrays.stream(chefsPerWindow).asLongStream().sum() != totalChefCount)
             throw new IllegalArgumentException("Invalid dish definition");
         chefsPerWindow = chefsPerWindow.clone();
     }

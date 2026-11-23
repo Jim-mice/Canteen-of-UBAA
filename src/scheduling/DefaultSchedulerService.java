@@ -30,8 +30,8 @@ public final class DefaultSchedulerService implements SchedulerService {
 
     /**
      * The allocator must return an already reserved allocation using the same resource manager.
-     * The callback takes ownership of the allocation on success. It must accept retries by
-     * order ID if it throws, and must not call back into this scheduler during handoff.
+     * The callback receives that original allocation. If startup fails, the scheduler releases it,
+     * marks the persisted order CANCELLED when possible, and propagates the failure.
      */
     public DefaultSchedulerService(
             SchedulingStrategy strategy,
@@ -53,9 +53,15 @@ public final class DefaultSchedulerService implements SchedulerService {
     @Override
     public synchronized void enqueue(Order order) {
         Objects.requireNonNull(order);
-        Order current = orderRepository.findById(order.id()).orElse(order);
-        if (current.status() == OrderStatus.CREATED) {
-            current = orderRepository.save(current.transitionTo(OrderStatus.WAITING));
+        Order current;
+        try {
+            current = orderRepository.findById(order.id()).orElse(order);
+            if (current.status() == OrderStatus.CREATED) {
+                current = orderRepository.save(current.transitionTo(OrderStatus.WAITING));
+            }
+        } catch (RuntimeException persistenceFailure) {
+            cancelPersistedOrder(order.id(), persistenceFailure, OrderStatus.CREATED, OrderStatus.WAITING);
+            throw persistenceFailure;
         }
         if (current.status() == OrderStatus.WAITING) {
             waiting.putIfAbsent(current.id(), current);
@@ -110,13 +116,51 @@ public final class DefaultSchedulerService implements SchedulerService {
             } catch (RuntimeException releaseFailure) {
                 saveFailure.addSuppressed(releaseFailure);
             }
+            cancelPersistedOrder(order.id(), saveFailure, OrderStatus.ALLOCATED);
             throw saveFailure;
+        }
+    }
+
+    private void cancelPersistedOrder(String orderId, RuntimeException failure, OrderStatus... cancellable) {
+        try {
+            orderRepository.findById(orderId).ifPresent(current -> {
+                for (OrderStatus status : cancellable) {
+                    if (current.status() == status) {
+                        orderRepository.save(current.transitionTo(OrderStatus.CANCELLED));
+                        waiting.remove(orderId);
+                        return;
+                    }
+                }
+                if (current.status() != OrderStatus.WAITING) waiting.remove(orderId);
+            });
+        } catch (RuntimeException cleanupFailure) {
+            failure.addSuppressed(cleanupFailure);
         }
     }
 
     private void handOffAllocation() {
         if (pendingHandoff != null) {
-            onAllocated.accept(pendingHandoff.order(), pendingHandoff.allocation());
+            PendingHandoff handoff = pendingHandoff;
+            try {
+                onAllocated.accept(handoff.order(), handoff.allocation());
+            } catch (RuntimeException startupFailure) {
+                pendingHandoff = null;
+                try {
+                    resourceManager.release(handoff.allocation());
+                } catch (RuntimeException releaseFailure) {
+                    startupFailure.addSuppressed(releaseFailure);
+                }
+                try {
+                    orderRepository.findById(handoff.order().id()).ifPresent(current -> {
+                        if (current.status() == OrderStatus.ALLOCATED || current.status() == OrderStatus.IN_PROGRESS) {
+                            orderRepository.save(current.transitionTo(OrderStatus.CANCELLED));
+                        }
+                    });
+                } catch (RuntimeException persistenceFailure) {
+                    startupFailure.addSuppressed(persistenceFailure);
+                }
+                throw startupFailure;
+            }
             pendingHandoff = null;
         }
     }

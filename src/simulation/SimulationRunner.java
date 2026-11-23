@@ -48,6 +48,8 @@ public final class SimulationRunner {
 
         Order current = findOrder(orderId);
         if (current.status() == OrderStatus.COMPLETED) {
+            resourceManager.release(allocation);
+            reschedulePending = true;
             return;
         }
         if (current.status() == OrderStatus.CANCELLED) {
@@ -101,9 +103,28 @@ public final class SimulationRunner {
                 continue;
             }
 
-            Order current = findOrder(production.allocation().orderId());
-            if (current.status() != OrderStatus.CANCELLED && current.status() != OrderStatus.COMPLETED) {
-                orderRepository.save(current.transitionTo(OrderStatus.COMPLETED));
+            try {
+                Order current = findOrder(production.allocation().orderId());
+                if (current.status() != OrderStatus.CANCELLED && current.status() != OrderStatus.COMPLETED) {
+                    orderRepository.save(current.transitionTo(OrderStatus.COMPLETED));
+                }
+            } catch (RuntimeException completionFailure) {
+                try {
+                    Order current = findOrder(production.allocation().orderId());
+                    if (current.status() == OrderStatus.IN_PROGRESS || current.status() == OrderStatus.ALLOCATED) {
+                        orderRepository.save(current.transitionTo(OrderStatus.CANCELLED));
+                    }
+                } catch (RuntimeException cancellationFailure) {
+                    completionFailure.addSuppressed(cancellationFailure);
+                }
+                try {
+                    resourceManager.release(production.allocation());
+                } catch (RuntimeException releaseFailure) {
+                    completionFailure.addSuppressed(releaseFailure);
+                }
+                iterator.remove();
+                reschedulePending = true;
+                throw completionFailure;
             }
             resourceManager.release(production.allocation());
             iterator.remove();

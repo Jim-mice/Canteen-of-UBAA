@@ -1,29 +1,31 @@
 # 开发指南
 
-## 环境要求
+## 环境
 
-- 安装 JDK 17 或更高版本；Java 语言/API 兼容基线为 17，支持 JDK 25。
-- 将 JDK 的 `bin` 目录加入 PATH，确保 `java`、`javac` 可用。
-- 不需要 Maven、Gradle、Python、测试框架或第三方库。
+- JDK 17 或更新版本；源码以 `javac --release 17` 编译，也支持 JDK 25。
+- Windows PowerShell、CMD 均可使用项目根目录的批处理脚本。
+- 不需要 Maven、Gradle、Python 或第三方测试库。
 
-## IDE 导入
+## IDE
 
-在 VS Code 或 IntelliJ IDEA 中直接打开仓库根目录。项目没有 Maven/Gradle 项目模型；如 IDE 要求指定源目录，将 `src/` 标记为源码目录、`test/` 标记为测试源码目录，并使用 JDK 17 语言级别。包目录位于 `src/` 下一级，测试程序使用默认包。
+VS Code 或 IntelliJ IDEA 直接打开仓库根目录。项目不使用 Maven/Gradle 模型；如需设置源码根目录，将 `src/` 标记为 Sources，将 `test/` 标记为 Tests，语言级别设为 Java 17。测试类位于默认包，生产类按 `user`、`order`、`resource` 等一级模块包组织。
 
-## 编译、运行、测试
-
-从项目根目录使用 Windows PowerShell、CMD 或双击脚本：
+## 编译、测试和运行
 
 ```powershell
 .\build.bat
-.\run.bat
 .\test.bat
+.\run.bat
 ```
 
-`build.bat` 递归编译 `src/` 并清理重建 `build/`；`run.bat` 成功编译后执行 `CanteenApplication`；`test.bat` 先编译正式源码，再编译 `test/` 下全部测试类并运行 `TestSuite.main()`。脚本返回非零退出码表示失败。
+`build.bat` 清理并编译 `src/`；`test.bat` 重新构建、编译 `test/` 并运行 `TestSuite`；`run.bat` 构建后运行真实三模块命令行演示。任一脚本失败会返回非零退出码。
 
-## 新增类与协作
+## 开发约定
 
-把类直接放入对应业务模块目录，并声明匹配的包名，例如 `src/order/NewOrderPolicy.java` 声明 `package order;`。测试类放 `test/`，并在 `test/TestSuite.java` 注册其 `run()`。接口变更同步维护 `docs/INTERFACES.md`。
-
-使用独立 Git 分支完成任务，提交前运行 `test.bat` 并检查 `git status`。不要提交 `build/`、`.class` 文件、IDE 缓存、个人配置或凭证。通过 Pull Request 协作，不要改写共享分支历史。
+- 将业务类放入现有一级模块目录，不添加新的架构层。
+- 新的测试放在 `test/`，并在 `TestSuite.main()` 中登记。
+- 订单是不可变记录；状态变化必须保存 `transitionTo` 返回的新对象。
+- 资源预约和释放共用一个 `ResourceManager`；释放必须传回预约时返回的原始 `ResourceAllocation` 对象。
+- 所有服务通过构造器注入共享 Repository、时钟和策略对象。
+- 修改接口或生命周期时同步更新 `docs/INTERFACES.md`、`docs/SYSTEM_INTEGRATION.md`，并运行全部测试。
+- 不提交 `build/`、`*.class`、IDE 缓存、凭证或本地临时文件。

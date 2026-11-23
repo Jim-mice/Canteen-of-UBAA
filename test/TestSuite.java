@@ -9,7 +9,9 @@ public final class TestSuite {
         run("OrderRepositoryTest", OrderRepositoryTest::run);
         run("WorkloadCalculatorTest", WorkloadCalculatorTest::run);
         run("OrderServiceTest", OrderServiceTest::run);
-        System.out.println("All 7 test groups passed.");
+        run("ResourceModuleTest", ResourceModuleTest::run);
+        run("SystemIntegrationTest", SystemIntegrationTest::run);
+        System.out.println("All 9 test groups passed.");
     }
 
     private static void run(String name, Runnable test) {
