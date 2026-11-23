@@ -23,4 +23,4 @@ docs/      架构、接口、开发、分工与设计规则
 build/     本地生成的 class 文件（已加入 .gitignore）
 ```
 
-各模块与后续任务见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)、[`docs/INTERFACES.md`](docs/INTERFACES.md) 和 [`docs/TEAM_TASKS.md`](docs/TEAM_TASKS.md)。当前已提供领域对象、默认资源配置和核心服务/Repository 接口；调度、权限、资源分配与持久化等接口尚无业务实现。
+各模块与协作约定见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)、[`docs/INTERFACES.md`](docs/INTERFACES.md)、[`docs/TEAM_TASKS.md`](docs/TEAM_TASKS.md) 和 [`docs/B_RESOURCE_GUIDE.md`](docs/B_RESOURCE_GUIDE.md)。当前分支包含 B 组资源管理与分配实现，以及 C 组 FIFO 调度和仿真演示；CanteenApplication 仍使用演示资源管理器。A 组用户与订单实现位于独立分支，尚未合入本分支，三个模块尚未完成正式集成。

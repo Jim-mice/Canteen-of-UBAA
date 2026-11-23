@@ -24,4 +24,10 @@ Java 包名直接对应 `src/` 的一级业务目录。接口签名保持本次�
 - `User` 在构造时复制用户组成员关系；湖南组常量是 `UserGroup.HUNAN`。
 - `Chef` 身份与窗口归属固定；厨师状态由资源管理实现负责维护。
 
-此仓库尚未提供上述服务接口的业务实现、内存 Repository、FIFO 调度、权限策略、资源分配器或仿真执行器。接口可供组员依赖和实现，但不能被视为已可运行的业务功能。
+## 当前实现状态与资源协作约定
+
+- B 已实现 `InMemoryWindowRepository`、`InMemoryResourceManager`、`DefaultResourceAllocator` 和 `CanteenConfiguration.fromDishes`。资源管理器的状态变更和预约由同一实例锁保护，预约失败不留下部分占用。
+- C 已提供 `DefaultSchedulerService`、`FifoSchedulingStrategy`、`ManualSimulationClock` 和 `SimulationRunner`。启动入口当前仍用演示资源管理器，不代表 B 实现已接入生产演示链路。
+- A 的用户/订单服务实现位于独立分支，尚未合入当前分支；三模块尚未正式联调。
+- B 资源释放凭据采用对象身份。C 必须保留并传入 `tryAllocate` 返回的原始 `ResourceAllocation`，不得复制或重建。
+- 详见 `docs/B_RESOURCE_GUIDE.md` 中的实现约定和测试记录说明。

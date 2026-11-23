@@ -9,5 +9,7 @@
 7. 用户不指定实际厨师、窗口或调度顺序；调度策略由系统决定。
 8. 窗口是资源节点，厨师是工作资源；厨师有空闲、工作中、离线状态，窗口有开放、关闭状态。厨师固定隶属一个窗口，窗口只能制作其配置菜品。
 9. 订单状态为 CREATED、WAITING、ALLOCATED、IN_PROGRESS、COMPLETED、CANCELLED、REJECTED。状态迁移由不可变 `Order.transitionTo` 校验，终态不能再次迁移。
-10. Repository 接口仅隔离存储访问，不承担业务调度。所有业务服务和 Repository 目前只有契约，没有具体实现。
+10. Repository 接口仅隔离存储访问，不承担业务调度。当前 B 提供内存窗口 Repository；A 的用户和订单实现仍在独立分支，尚未合入当前分支。
 11. 测试使用 JDK 自带断言逻辑和 `main()` 驱动，不依赖 JUnit 或其他测试库。
+12. B 的 `InMemoryResourceManager` 对原始 `ResourceAllocation` 对象身份进行验证；完成或取消订单时必须释放同一个对象。资源预约是原子操作，暂时不可用时返回空结果，不负责调度策略或订单状态。
+13. 当前 C 调度和仿真实现仍在，但演示入口使用演示资源管理器；A、B、C 的正式组装尚待联调。

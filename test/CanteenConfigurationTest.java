@@ -9,6 +9,8 @@ public final class CanteenConfigurationTest {
         System.out.println("PASS CanteenConfigurationTest");
         OrderTest.run();
         System.out.println("PASS OrderTest");
+        ResourceModuleTest.run();
+        System.out.println("PASS ResourceModuleTest");
         System.out.println("All tests passed.");
     }
 

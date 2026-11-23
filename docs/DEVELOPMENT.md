@@ -20,7 +20,7 @@
 .\test.bat
 ```
 
-`build.bat` 递归编译 `src/` 并清理重建 `build/`；`run.bat` 成功编译后执行 `CanteenApplication`；`test.bat` 先编译正式源码，再编译测试类并运行 `CanteenConfigurationTest.main()`，该入口会调用订单测试。脚本返回非零退出码表示失败。
+`build.bat` 递归编译 `src/` 并清理重建 `build/`；`run.bat` 成功编译后执行 `CanteenApplication`；`test.bat` 先编译正式源码，再编译测试类并运行 `CanteenConfigurationTest.main()`，该入口依次运行配置、订单和资源模块测试。脚本返回非零退出码表示失败。
 
 ## 新增类与协作
 
