@@ -11,6 +11,7 @@ import resource.ResourceManager;
 import user.WindowAccessPolicy;
 
 import java.util.LinkedHashMap;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -77,6 +78,7 @@ public final class DefaultSchedulerService implements SchedulerService {
     @Override
     public synchronized void scheduleAvailableOrders() {
         handOffAllocation();
+        var blockedDishes = EnumSet.noneOf(DishType.class);
         for (Order queued : strategy.orderWaitingOrders(waitingOrders())) {
             Order current = orderRepository.findById(queued.id()).orElse(queued);
             if (current.status() != OrderStatus.WAITING) {
@@ -91,12 +93,15 @@ public final class DefaultSchedulerService implements SchedulerService {
                 continue;
             }
 
+            if (blockedDishes.contains(current.dishType())) continue;
             var candidates = resourceManager.availableWindows().stream()
                     .filter(window -> window.dishType() == current.dishType())
                     .toList();
             var allocation = resourceAllocator.tryAllocate(current, candidates);
             if (allocation.isEmpty()) {
-                return;
+                if (!strategy.independentDishes()) return;
+                blockedDishes.add(current.dishType());
+                continue;
             }
 
             ResourceAllocation reserved = allocation.get();

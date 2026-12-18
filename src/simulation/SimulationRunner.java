@@ -13,6 +13,7 @@ import java.math.RoundingMode;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -23,17 +24,29 @@ public final class SimulationRunner {
 
     private final ManualSimulationClock clock;
     private final OrderRepository orderRepository;
-    private final WorkloadCalculator workloadCalculator;
+    private final ServiceTime serviceTime;
     private final ResourceManager resourceManager;
     private final Map<String, Production> activeOrders = new LinkedHashMap<>();
     private boolean reschedulePending;
 
     public SimulationRunner(ManualSimulationClock clock, OrderRepository orderRepository,
                             WorkloadCalculator workloadCalculator, ResourceManager resourceManager) {
+        this(clock, orderRepository, resourceManager, legacy(workloadCalculator));
+    }
+
+    /** Uses a scenario-specific service duration while retaining the normal scheduler and resource lifecycle. */
+    public SimulationRunner(ManualSimulationClock clock, OrderRepository orderRepository,
+                            ResourceManager resourceManager, ServiceTime serviceTime) {
         this.clock = Objects.requireNonNull(clock);
         this.orderRepository = Objects.requireNonNull(orderRepository);
-        this.workloadCalculator = Objects.requireNonNull(workloadCalculator);
+        this.serviceTime = Objects.requireNonNull(serviceTime);
         this.resourceManager = Objects.requireNonNull(resourceManager);
+    }
+
+    private static ServiceTime legacy(WorkloadCalculator calculator) {
+        Objects.requireNonNull(calculator);
+        return (order, allocation) -> productionDuration(
+                calculator.estimatedMinutes(order.amount(), allocation.chefs().size()));
     }
 
     /** Accepts a reserved allocation from the scheduler. Repeated handoff keeps the original finish time. */
@@ -58,12 +71,29 @@ public final class SimulationRunner {
             return;
         }
 
-        BigDecimal minutes = workloadCalculator.estimatedMinutes(current.amount(), allocation.chefs().size());
-        Instant finishTime = clock.now().plus(productionDuration(minutes));
+        Duration duration = Objects.requireNonNull(serviceTime.duration(current, allocation), "service duration");
+        if (duration.isZero() || duration.isNegative()) {
+            throw new IllegalArgumentException("Production duration must be positive");
+        }
+        Instant finishTime = clock.now().plus(duration);
         if (current.status() != OrderStatus.IN_PROGRESS) {
             orderRepository.save(current.transitionTo(OrderStatus.IN_PROGRESS));
         }
-        activeOrders.put(orderId, new Production(allocation, finishTime));
+        activeOrders.put(orderId, new Production(allocation, clock.now(), finishTime));
+    }
+
+    /** Returns a read-only snapshot of active orders and the windows currently producing them. */
+    public List<ProductionSnapshot> activeProductionSnapshot() {
+        return activeOrders.values().stream()
+                .map(production -> new ProductionSnapshot(production.allocation().orderId(),
+                        production.allocation().windows().stream().map(window -> window.id()).toList(),
+                        production.startedAt(), production.finishTime()))
+                .toList();
+    }
+
+    @FunctionalInterface
+    public interface ServiceTime {
+        Duration duration(Order order, ResourceAllocation allocation);
     }
 
     /**
@@ -152,5 +182,11 @@ public final class SimulationRunner {
         return Duration.ofSeconds(secondsAndNanos[0].longValueExact(), secondsAndNanos[1].longValueExact());
     }
 
-    private record Production(ResourceAllocation allocation, Instant finishTime) { }
+    public record ProductionSnapshot(String orderId, List<String> windowIds, Instant startedAt, Instant finishAt) {
+        public ProductionSnapshot {
+            windowIds = List.copyOf(windowIds);
+        }
+    }
+
+    private record Production(ResourceAllocation allocation, Instant startedAt, Instant finishTime) { }
 }

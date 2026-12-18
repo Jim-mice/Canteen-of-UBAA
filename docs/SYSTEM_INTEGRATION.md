@@ -2,7 +2,7 @@
 
 ## 架构和对象组装
 
-`CanteenApplication.main()` 按依赖顺序构造并复用以下实例：
+`CanteenRuntime.createDefault()` 按依赖顺序构造并复用以下实例；命令行入口和 Swing 工作台都使用它：
 
 1. `CanteenConfiguration.defaults()` 创建菜品、窗口和厨师对象。
 2. `InMemoryUserRepository`、`InMemoryOrderRepository` 和 `InMemoryWindowRepository` 创建各自的数据存取对象。
@@ -72,4 +72,4 @@ Windows PowerShell 或 CMD 在仓库根目录运行：
 - 单线程手动仿真，无真实并发生产执行器。
 - FIFO 存在队首阻塞。
 - 用户对象在下单调用中代表其 ID；订单服务以 Repository 中登记对象做权限判断，但没有密码或登录认证。
-- `CanteenApplication` 是命令行演示；无 GUI、Web、支付或统计报表。
+- Swing 多端演示说明见 `docs/DEMO_WORKBENCH.md`。系统仍无 Web、支付或数据库持久化。

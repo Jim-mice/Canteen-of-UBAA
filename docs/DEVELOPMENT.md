@@ -16,9 +16,12 @@ VS Code 或 IntelliJ IDEA 直接打开仓库根目录。项目不使用 Maven/Gr
 .\build.bat
 .\test.bat
 .\run.bat
+.\run-demo.bat
+.\run-lunchdesk.bat
+.\run-lunchlab.bat
 ```
 
-`build.bat` 清理并编译 `src/`；`test.bat` 重新构建、编译 `test/` 并运行 `TestSuite`；`run.bat` 构建后运行真实三模块命令行演示。任一脚本失败会返回非零退出码。
+`build.bat` 清理并编译 `src/`；`test.bat` 重新构建、编译 `test/` 并运行 `TestSuite`；`run.bat` 构建后运行真实三模块命令行演示；`run-demo.bat` 构建后启动 Swing 多端工作台。任一脚本失败会返回非零退出码。Swing 事件与刷新都在 EDT，UI 定时刷新不会自动推进模拟时钟。
 
 ## 开发约定
 

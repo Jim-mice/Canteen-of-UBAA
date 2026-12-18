@@ -1,5 +1,11 @@
 build/
 *.class
+LunchLab.zip
+*.jar
+preview.png
+result.png
+verify/
+**/verify/
 .idea/
 .vscode/
 *.iml

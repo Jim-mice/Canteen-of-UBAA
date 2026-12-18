@@ -11,7 +11,9 @@ public final class TestSuite {
         run("OrderServiceTest", OrderServiceTest::run);
         run("ResourceModuleTest", ResourceModuleTest::run);
         run("SystemIntegrationTest", SystemIntegrationTest::run);
-        System.out.println("All 9 test groups passed.");
+        run("SimulationRunnerTest", SimulationRunnerTest::run);
+        run("LunchTest", LunchTest::run);
+        System.out.println("All 11 test groups passed.");
     }
 
     private static void run(String name, Runnable test) {

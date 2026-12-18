@@ -6,7 +6,8 @@
 | A：订单 | `src/order/` | 内存订单 Repository、校验/提交服务、BigDecimal 工作量计算 | 外部存储、取消订单用例、服务接口强化 |
 | B：菜单与资源 | `src/menu/`、`src/config/`、`src/resource/` | 自定义容量配置、窗口 Repository、同窗/跨窗原子分配、释放 | 外部配置、停业/资源维护用例 |
 | C：调度 | `src/scheduling/` | FIFO 等待队列、自动分配、状态更新、启动失败清理 | 队首阻塞策略评估、持久化恢复 |
-| C：仿真 | `src/simulation/` | 手动仿真时钟、制作生命周期、完成释放与重试 | 可视化时间推进、统计输出 |
-| 集成 | `src/CanteenApplication.java`、`test/SystemIntegrationTest.java` | 共享实例组装、端到端运行和故障测试 | 新场景和长期回归测试 |
+| C：仿真 | `src/simulation/` | 手动仿真时钟、制作生命周期、完成释放与重试 | 时间推进和仿真能力扩展 |
+| 展示层 | `src/CanteenRuntime.java`、`src/*TerminalPanel.java` | CLI/Swing 共用 Runtime；用户、厨师、管理、进度四个视角 | 可视化扩展；保持只观察共享业务对象 |
+| 集成 | `src/CanteenRuntime.java`、`test/SystemIntegrationTest.java` | 共享实例组装、端到端运行和故障测试 | 新场景和长期回归测试 |
 
 所有模块已经通过 `integration/system-e2e` 集成。新改动应在独立分支提交，通过 PR 合并；跨模块接口调整需同步文档和端到端测试，不应另建 Repository 或 ResourceManager 实例。

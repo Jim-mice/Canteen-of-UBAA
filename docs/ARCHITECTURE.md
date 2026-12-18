@@ -1,6 +1,6 @@
 # 系统架构
 
-项目使用纯 JDK 构建，`src/` 下一级目录即 Java 包。A 负责用户、权限与订单，B 负责菜品容量配置和厨师资源，C 负责 FIFO 调度及仿真执行。`CanteenApplication` 只负责组装共享对象和运行命令行演示。
+项目使用纯 JDK 构建，`src/` 下一级目录即 Java 包。A 负责用户、权限与订单，B 负责菜品容量配置和厨师资源，C 负责 FIFO 调度及仿真执行。`CanteenRuntime` 负责共享对象装配；命令行和 Swing 多端界面复用同一工厂。
 
 ## 模块依赖
 
@@ -39,11 +39,22 @@ classDiagram
   SimulationRunner ..> OrderRepository
   SimulationRunner ..> ResourceManager
   SimulationRunner ..> SimulationClock
+  CanteenRuntime ..> CanteenConfiguration
+  CanteenRuntime ..> OrderRepository
+  CanteenRuntime ..> ResourceManager
+  CanteenRuntime ..> ManualSimulationClock
+  UserTerminalPanel ..> OrderService
+  ChefTerminalPanel ..> WindowRepository
+  ChefTerminalPanel ..> ResourceManager
+  AdminTerminalPanel ..> SchedulerService
+  AdminTerminalPanel ..> SimulationRunner
 ```
 
 ## 共享实例
 
-启动入口只创建一份 `CanteenConfiguration`、`InMemoryOrderRepository`、`InMemoryResourceManager` 和 `ManualSimulationClock`。订单服务、调度器和仿真器引用同一个订单 Repository；资源分配器、调度器和仿真器引用同一个资源管理器；订单服务和仿真器引用同一个时钟。`WindowRepository` 与 `ResourceManager` 都由同一份配置窗口列表构造。
+`CanteenRuntime.createDefault()` 只创建一份 `CanteenConfiguration`、`InMemoryOrderRepository`、`InMemoryResourceManager` 和 `ManualSimulationClock`。订单服务、调度器和仿真器引用同一个订单 Repository；资源分配器、调度器和仿真器引用同一个资源管理器；订单服务和仿真器引用同一个时钟。`WindowRepository` 与 `ResourceManager` 共享同一个配置 Repository。
+
+Swing 界面拆分为 `UserTerminalPanel`、`ChefTerminalPanel`、`AdminTerminalPanel` 和 `ProjectProgressPanel`。所有面板持有当前 Runtime 的只读访问或既有业务服务，不复制业务状态。Swing Timer 只在 EDT 刷新快照，不推进仿真时间。
 
 ## 订单时序
 
