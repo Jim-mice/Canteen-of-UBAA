@@ -17,11 +17,29 @@ public final class SimulationEngine implements CanteenService {
     private final Map<String, Order> orders = new LinkedHashMap<>();
     private final List<SimulationListener> listeners = new ArrayList<>();
     private final List<String> listenerFailures = new ArrayList<>();
+    private final List<String> automaticFailures = new ArrayList<>();
+    private final Map<String, AutoCustomer> automaticCustomers = new LinkedHashMap<>();
     private final NavigableMap<Long, List<CustomerStrategy.Arrival>> arrivals = new TreeMap<>();
     private ManualSimulationClock clock;
     private long seed, customerSerial, orderSerial;
     private CustomerStrategy strategy;
     private Random random;
+
+    private static final class AutoCustomer {
+        private final CustomerStrategy.Arrival plan;
+        private final String queueWindowId, queueDishId;
+        private final int queueQuantity;
+        private String ticketOrderId;
+        private String queueOrderId;
+        private boolean queueDone;
+        private AutoCustomer(CustomerStrategy.Arrival plan) {
+            this.plan=plan;
+            this.queueWindowId=plan.hasQueueVisit()?plan.queueWindowId():(!plan.ticketOrder()?plan.windowId():null);
+            this.queueDishId=plan.hasQueueVisit()?plan.queueDishId():(!plan.ticketOrder()?plan.dishId():null);
+            this.queueQuantity=plan.hasQueueVisit()?plan.queueQuantity():(!plan.ticketOrder()?plan.quantity():0);
+            this.queueDone=queueWindowId==null;
+        }
+    }
 
     public SimulationEngine(List<Window> configuration, long seed) {
         this.seed = seed;
@@ -45,6 +63,7 @@ public final class SimulationEngine implements CanteenService {
 
     @Override public void leaveCanteen(String customerId) {
         Customer customer = customer(customerId);
+        if (customer.status() == Customer.Status.LEFT) throw new CanteenRuleException("Customer has already left");
         boolean outstanding = customer.orderIds().stream().map(orders::get).filter(Objects::nonNull)
                 .anyMatch(o -> o.status() == Order.Status.WAITING || o.status() == Order.Status.IN_PROGRESS || o.status() == Order.Status.READY);
         if (customer.status() == Customer.Status.IN_QUEUE || customer.status() == Customer.Status.IN_SERVICE || outstanding)
@@ -86,13 +105,17 @@ public final class SimulationEngine implements CanteenService {
     }
 
     @Override public String buyAtQueueWindow(String customerId, String dishId, int quantity) {
+        return buyAtQueueWindow(customerId, List.of(new OrderRequest(dishId, quantity)));
+    }
+
+    @Override public String buyAtQueueWindow(String customerId, List<OrderRequest> requests) {
         Customer customer = customer(customerId); String windowId = customer.queueWindowId();
         if (windowId == null) throw new CanteenRuleException("Customer must join a queue first");
         QueueWindow queue = (QueueWindow) window(windowId);
         if (queue.status() != Window.Status.OPEN || !Objects.equals(queue.first(), customerId)
                 || queue.stations().stream().noneMatch(ServiceStation::idle))
             throw new CanteenRuleException("Only the queue head can start service at an open, available station");
-        List<OrderItem> items = validateItems(queue, List.of(new OrderRequest(dishId, quantity)));
+        List<OrderItem> items = validateItems(queue, requests);
         reserve(queue, items); queue.removeFirst(); customer.startService(windowId);
         String id = nextOrderId(); Order order = new Order(id, customerId, windowId, "", items, clock.now(), Order.Status.PLACED);
         orders.put(id, order); customer.addOrder(id); order.transition(Order.Status.IN_SERVICE);
@@ -138,23 +161,68 @@ public final class SimulationEngine implements CanteenService {
             clock.advance(Duration.ofSeconds(1));
             for (Window window : windows.values()) for (ServiceStation station : window.stations()) {
                 ServiceStation.Task completed = station.task();
-                if (station.tick()) complete(window, completed);
+                if (station.tick()) complete(window, station, completed);
             }
-            if (strategy != null) for (CustomerStrategy.Arrival arrival : strategy.arrivals(clock.now().getEpochSecond(), clock.now().getEpochSecond(), random)) arrivals.computeIfAbsent(arrival.second(), k -> new ArrayList<>()).add(arrival);
+            if (strategy != null) try {
+                for (CustomerStrategy.Arrival arrival : strategy.arrivals(clock.now().getEpochSecond(), clock.now().getEpochSecond(), random))
+                    arrivals.computeIfAbsent(arrival.second(), k -> new ArrayList<>()).add(arrival);
+            } catch (RuntimeException failure) { automaticFailures.add("strategy at " + clock.now() + ": " + failure); }
             processArrivals();
             for (Window window : windows.values()) startAvailable(window);
+            progressAutomaticCustomers();
         }
     }
 
     private void processArrivals() {
         List<CustomerStrategy.Arrival> due = arrivals.remove(clock.now().getEpochSecond()); if (due == null) return;
-        for (CustomerStrategy.Arrival a : due) { String id = createCustomer(a.name()); if (a.ticketOrder()) submitTicketOrder(id, a.windowId(), List.of(new OrderRequest(a.dishId(), a.quantity()))); else joinQueue(id, a.windowId()); }
+        for (CustomerStrategy.Arrival a : due) {
+            String id;
+            try { id = createCustomer(a.name()); }
+            catch (RuntimeException failure) { automaticFailures.add("arrival " + a.name() + " at " + clock.now() + ": " + failure); continue; }
+            AutoCustomer state = new AutoCustomer(a); automaticCustomers.put(id, state);
+            if (a.ticketOrder()) try { state.ticketOrderId=submitTicketOrder(id,a.windowId(),List.of(new OrderRequest(a.dishId(),a.quantity()))); }
+            catch (RuntimeException failure) { automaticFailures.add("ticket " + id + " at " + clock.now() + ": " + failure); }
+            if (!a.ticketOrder()) try { joinQueue(id,a.windowId()); }
+            catch (RuntimeException failure) { automaticFailures.add("queue " + id + " at " + clock.now() + ": " + failure); state.queueDone=true; }
+        }
     }
 
-    private void complete(Window window, ServiceStation.Task task) {
+    private void progressAutomaticCustomers() {
+        for (var entry : List.copyOf(automaticCustomers.entrySet())) {
+            String customerId=entry.getKey(); AutoCustomer state=entry.getValue();
+            try {
+                Customer customer=customer(customerId);
+                if (!state.queueDone && state.queueOrderId==null && (customer.status()==Customer.Status.INSIDE || customer.status()==Customer.Status.IN_QUEUE)) {
+                    Window target=windows.get(state.queueWindowId);
+                    if (target==null || target.status()==Window.Status.CLOSED) {
+                        if (customer.status()==Customer.Status.IN_QUEUE) { ((QueueWindow)window(customer.queueWindowId())).leave(customerId); customer.exitQueue(); }
+                        automaticFailures.add("queue " + customerId + ": window unavailable"); state.queueDone=true;
+                    } else if (target instanceof QueueWindow queue && queue.status()==Window.Status.OPEN) {
+                        if (customer.status()==Customer.Status.INSIDE && !queue.queue().contains(customerId)) { queue.join(customerId); customer.queueAt(queue.id()); emit(SimulationEventType.QUEUE_JOINED,customerId,queue.id(),null,null,"Automatic customer joined queue"); }
+                        if (Objects.equals(queue.first(),customerId) && queue.stations().stream().anyMatch(ServiceStation::idle)) {
+                            try { state.queueOrderId=buyAtQueueWindow(customerId,state.queueDishId,state.queueQuantity); }
+                            catch (RuntimeException failure) { automaticFailures.add("walk-up " + customerId + ": " + failure); queue.leave(customerId); customer.exitQueue(); state.queueDone=true; }
+                        }
+                    }
+                }
+                if (customer.status()==Customer.Status.IN_SERVICE && state.queueOrderId==null)
+                    state.queueOrderId=customer.orderIds().stream().filter(id->orders.get(id).status()==Order.Status.IN_SERVICE).findFirst().orElse(null);
+                if (customer.status()==Customer.Status.INSIDE && state.queueOrderId!=null && orders.get(state.queueOrderId).status()==Order.Status.COMPLETED) state.queueDone=true;
+                if (customer.status()==Customer.Status.INSIDE && state.ticketOrderId!=null) {
+                    Order ticket=orders.get(state.ticketOrderId);
+                    if (ticket!=null && ticket.status()==Order.Status.READY) collect(customerId,ticket.id());
+                }
+                boolean ticketActive=state.ticketOrderId!=null && orders.get(state.ticketOrderId)!=null && orders.get(state.ticketOrderId).status()!=Order.Status.COMPLETED && orders.get(state.ticketOrderId).status()!=Order.Status.CANCELLED;
+                boolean queueActive=state.queueOrderId!=null && orders.get(state.queueOrderId)!=null && orders.get(state.queueOrderId).status()!=Order.Status.COMPLETED;
+                if (state.queueDone && !ticketActive && !queueActive && customer.status()==Customer.Status.INSIDE) { leaveCanteen(customerId); automaticCustomers.remove(customerId); }
+            } catch (RuntimeException failure) { automaticFailures.add("automatic customer " + customerId + " at " + clock.now() + ": " + failure); }
+        }
+    }
+
+    private void complete(Window window, ServiceStation station, ServiceStation.Task task) {
         if (task == null) return; Order order = orders.get(task.orderId());
-        if (window instanceof TicketWindow ticket) { order.transition(Order.Status.READY); ticket.markReady(order.id(), order.pickupNumber()); emit(SimulationEventType.PREPARATION_COMPLETED, order.customerId(), window.id(), order.id(), task.taskId(), "Ready for pickup"); }
-        else { order.transition(Order.Status.COMPLETED); customer(order.customerId()).finishService(); emit(SimulationEventType.PREPARATION_COMPLETED, order.customerId(), window.id(), order.id(), task.taskId(), "Queue purchase completed"); }
+        if (window instanceof TicketWindow ticket) { order.transition(Order.Status.READY); ticket.markReady(order.id(), order.pickupNumber()); emit(SimulationEventType.PREPARATION_COMPLETED, order.customerId(), window.id(), order.id(), station.id(), "Ready for pickup"); }
+        else { order.transition(Order.Status.COMPLETED); customer(order.customerId()).finishService(); emit(SimulationEventType.PREPARATION_COMPLETED, order.customerId(), window.id(), order.id(), station.id(), "Queue purchase completed"); }
     }
 
     private void startAvailable(Window window) {
@@ -185,9 +253,10 @@ public final class SimulationEngine implements CanteenService {
     }
     @Override public void addListener(SimulationListener listener){listeners.add(Objects.requireNonNull(listener));}
     public List<String> listenerFailures(){return List.copyOf(listenerFailures);}
+    public List<String> automaticFailures(){return List.copyOf(automaticFailures);}
     private void emit(SimulationEventType type,String customer,String window,String order,String station,String description){SimulationEvent event=new SimulationEvent(clock.now(),type,customer,window,order,station,description);for(var listener:List.copyOf(listeners))try{listener.onEvent(event);}catch(RuntimeException failure){listenerFailures.add(failure.getClass().getSimpleName()+": "+failure.getMessage());}}
-    @Override public void scheduleArrival(CustomerStrategy.Arrival arrival){Objects.requireNonNull(arrival);if(arrival.second()<=clock.now().getEpochSecond())throw new IllegalArgumentException("Arrival must be scheduled in the future");Window target=window(arrival.windowId());if(arrival.ticketOrder()&&(!(target instanceof TicketWindow)||target.dish(arrival.dishId())==null)||!arrival.ticketOrder()&&!(target instanceof QueueWindow))throw new IllegalArgumentException("Arrival does not match the target window");arrivals.computeIfAbsent(arrival.second(),k->new ArrayList<>()).add(arrival);}
-    @Override public void reset(long seed){List<Window> config=windows.values().stream().map(w->{List<Dish> dishes=w.menu().stream().map(d->new Dish(d.id(),d.name(),d.unitPrice(),d.preparationTime(),d.initialStock())).toList();return w instanceof QueueWindow?new QueueWindow(w.id(),w.name(),dishes,w.stations().size()):new TicketWindow(w.id(),w.name(),dishes,w.stations().size());}).toList();customers.clear();orders.clear();arrivals.clear();listenerFailures.clear();customerSerial=0;orderSerial=0;clock=new ManualSimulationClock(Instant.EPOCH);this.seed=seed;random=new Random(seed);windows.clear();for(Window w:config)windows.put(w.id(),w);}
+    @Override public void scheduleArrival(CustomerStrategy.Arrival arrival){Objects.requireNonNull(arrival);if(arrival.second()<=clock.now().getEpochSecond())throw new IllegalArgumentException("Arrival must be scheduled in the future");Window target=window(arrival.windowId());if(arrival.ticketOrder()&&(!(target instanceof TicketWindow)||target.dish(arrival.dishId())==null)||!arrival.ticketOrder()&&!(target instanceof QueueWindow))throw new IllegalArgumentException("Arrival does not match the target window");if(arrival.hasQueueVisit()&&(!(window(arrival.queueWindowId()) instanceof QueueWindow)||window(arrival.queueWindowId()).dish(arrival.queueDishId())==null))throw new IllegalArgumentException("Arrival queue plan does not match a queue window menu");arrivals.computeIfAbsent(arrival.second(),k->new ArrayList<>()).add(arrival);}
+    @Override public void reset(long seed){List<Window> config=windows.values().stream().map(w->{List<Dish> dishes=w.menu().stream().map(d->new Dish(d.id(),d.name(),d.unitPrice(),d.preparationTime(),d.initialStock())).toList();return w instanceof QueueWindow?new QueueWindow(w.id(),w.name(),dishes,w.stations().size()):new TicketWindow(w.id(),w.name(),dishes,w.stations().size());}).toList();customers.clear();orders.clear();arrivals.clear();automaticCustomers.clear();automaticFailures.clear();listenerFailures.clear();customerSerial=0;orderSerial=0;clock=new ManualSimulationClock(Instant.EPOCH);this.seed=seed;random=new Random(seed);windows.clear();for(Window w:config)windows.put(w.id(),w);}
     private Customer customer(String id){Customer c=customers.get(id);if(c==null)throw new CanteenRuleException("Unknown customer: "+id);return c;}
     private Window window(String id){Window w=windows.get(id);if(w==null)throw new CanteenRuleException("Unknown window: "+id);return w;}
     private Order order(String id){Order o=orders.get(id);if(o==null)throw new CanteenRuleException("Unknown order: "+id);return o;}

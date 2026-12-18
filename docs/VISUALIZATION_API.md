@@ -1,38 +1,79 @@
-# 可视化组接口契约（新版食堂业务）
+# Visualization API
 
-新版业务位于 `canteen.*` 包树，与旧版演示对象隔离。可视化只依赖 `CanteenService`，通过不可变 `SimulationSnapshot` 绘制界面，通过 `SimulationListener` 接收业务事件；不得直接操作窗口队列、工位或库存。
+The current canteen business API lives under `canteen.*`. A visualization should call `CanteenService`, render the immutable `SimulationSnapshot`, and subscribe to `SimulationListener`. Do not mutate windows, queues, stations, stock, customers, or orders directly.
 
-## 初始化与调用
+## Compile-time usage example
 
 ```java
+import canteen.api.SimulationEvent;
+import canteen.api.SimulationSnapshot;
+import canteen.application.CanteenService;
+import canteen.domain.OrderRequest;
+import canteen.simulation.SimulationEngine;
+
+import java.time.Duration;
+import java.util.List;
+
 SimulationEngine engine = SimulationEngine.createDefault(42L);
 CanteenService canteen = engine;
-canteen.addListener(event -> eventLog.append(event));
+canteen.addListener((SimulationEvent event) -> eventLog.append(event + "\n"));
 String customerId = canteen.createCustomer("小明");
-canteen.submitTicketOrder(customerId, "window-5", List.of(new OrderRequest("beef-noodles", 1)));
+String orderId = canteen.submitTicketOrder(customerId, "W5",
+        List.of(new OrderRequest("beef-noodles", 1)));
 canteen.advance(Duration.ofSeconds(30));
 SimulationSnapshot snapshot = canteen.snapshot();
 ```
 
-门面方法：创建/离开顾客，提交叫号订单，加入/退出现场队伍，在队首开始现场购买，领取叫号餐品，取消待制作订单，暂停/恢复窗口，推进仿真时间，取得快照及重置。规则错误抛出 `CanteenRuleException`；无效参数抛出 `IllegalArgumentException`。
+Window IDs in the default configuration are `W1` through `W8`. `W1`-`W4` are queue windows; `W5`-`W8` are ticket windows. Time is an `Instant` from the simulation clock, initially `1970-01-01T00:00:00Z` for the default engine. `advance(Duration)` advances simulation seconds, one tick at a time; a positive fractional second is rounded up to the next whole second. It does not sleep or run in a background thread.
 
-## 快照
+## Snapshot structure
 
-`SimulationSnapshot` 只包含不可变记录、标识符、数值和列表，不暴露领域对象或可写集合：仿真时间；顾客位置/状态/持有订单；每个现场窗口的 FIFO 顾客 ID；每个叫号窗口待制作订单；工位状态、当前任务、制作百分比和剩余秒数；待取订单及号码；各窗口营业状态与菜单库存。顾客可有多个待取订单。现场服务任务与叫号订单任务均明确记录所属窗口和工位。
+`SimulationSnapshot` is an immutable record with these top-level fields:
 
-## 事件
+| Field | Contents |
+|---|---|
+| `time` | Current simulation `Instant`. |
+| `customers` | `CustomerView`: `id`, `name`, `status`, `queueWindowId`, `serviceWindowId`, `orderIds`. |
+| `windows` | `WindowView`: `id`, `name`, `type` (`QUEUE`/`TICKET`), `status`, `customerQueue`, `waitingOrders`, `readyOrders`, `stations`, `menu`. |
+| `orders` | `OrderView`: `id`, `customerId`, `windowId`, `pickupNumber`, `status`, `total`, `items`. |
 
-`SimulationEvent` 包含仿真时间、`SimulationEventType`、顾客/窗口/订单/工位 ID（不相关字段为空）和只读说明。事件覆盖顾客进出、加入/退出队伍、订单提交、服务开始、制作完成、取餐、取消、窗口暂停/恢复。监听器按仿真线程同步调用；监听异常不会回滚已经提交的业务变更，并由引擎隔离记录。
+Each `StationView` contains `id`, `idle`, `taskId`, `orderId`, `customerId`, `progressPercent` (0-100), and `remainingSeconds`. Each `DishView` contains `id`, `name`, `unitPrice` (decimal string), `stock`, and `preparationSeconds`. All nested lists are defensive immutable copies. A ready ticket order is present in the ticket window's `readyOrders`; `pickupNumber` is on its `OrderView`. Queue and ticket stations report their active task and order independently.
 
-## 事件顺序与确定性
+## Events
 
-引擎按事件时间推进；相同时间先完成已有工位任务并释放工位，再处理窗口状态变更和新到达，最后按窗口队列顺序启动任务。配置、显式输入和随机种子相同，结果一致。时钟不使用 `Thread.sleep`。
+`SimulationEvent` fields are `time` (`Instant`), `type` (`SimulationEventType`), `customerId`, `windowId`, `orderId`, `stationId`, and `description`. IDs unrelated to an event are `null`. Event types and meanings:
 
-## 状态模型
+| Type | Meaning |
+|---|---|
+| `CUSTOMER_ENTERED` / `CUSTOMER_LEFT` | Customer entered or completed the canteen visit. |
+| `QUEUE_JOINED` / `QUEUE_LEFT` | Customer joined the tail or discarded their current queue position. |
+| `ORDER_SUBMITTED` | Ticket order or walk-up purchase was accepted. |
+| `SERVICE_STARTED` | Work started; `stationId` identifies the actual service station. |
+| `PREPARATION_COMPLETED` | Station finished preparation; `stationId` is the actual station ID, not the task/order ID. Ticket orders become ready; walk-up orders complete. |
+| `PICKUP_COMPLETED` | Owner collected a ready ticket order. |
+| `ORDER_CANCELLED` | A waiting ticket order was cancelled and stock restored. |
+| `WINDOW_PAUSED` / `WINDOW_RESUMED` | Window changed availability. |
 
-- 叫号单：`WAITING → IN_PROGRESS → READY → COMPLETED`；只允许 `WAITING → CANCELLED`。
-- 现场单：`PLACED → IN_SERVICE → COMPLETED`。
-- 工位完成制作即释放；叫号餐品进入 READY 后不占工位，顾客领取后才进入 COMPLETED。
-- 现场顾客至多属于一个队列；退出再加入会排到队尾。排队顾客可另持叫号单，但须先退出队伍才能跨窗取餐。
+Listeners run synchronously on the simulation thread. A listener exception does not roll back business changes and is isolated in `SimulationEngine.listenerFailures()`.
 
-接口以 `canteen.application.CanteenService`、`canteen.simulation.SimulationEngine` 和 `canteen.api.SimulationSnapshot` 为准。变更需同步更新本文件与 `TestSuite`。
+## Common operations
+
+```java
+String customer = canteen.createCustomer("小明");
+String noodleOrder = canteen.submitTicketOrder(customer, "W5",
+        List.of(new OrderRequest("beef-noodles", 1)));
+canteen.joinQueue(customer, "W1");
+// After leaving the physical queue, collect a ready ticket order:
+canteen.leaveQueue(customer);
+canteen.collect(customer, noodleOrder);
+canteen.advance(Duration.ofSeconds(45));
+SimulationSnapshot current = canteen.snapshot();
+```
+
+The single-dish walk-up API remains available: `buyAtQueueWindow(customerId, dishId, quantity)`. For a multi-dish walk-up purchase, `SimulationEngine` also exposes `buyAtQueueWindow(customerId, List<OrderRequest>)`; the customer must be at the head of an open queue with a free station, and each requested dish must be unique and present on that window's menu. The selected queue window must have a multi-item menu for such an order. `CanteenService` retains the legacy overload and declares the multi-item overload for callers using the facade.
+
+## Deterministic synthetic traffic
+
+`testdata/synthetic-traffic.csv` contains a small reproducible sample in simulation seconds. Its columns are `second,name,ticketWindowId,ticketDishId,ticketQuantity,queueWindowId,queueDishId,queueQuantity`. A caller can parse each row into the nine-argument `CustomerStrategy.Arrival` constructor and pass it to `scheduleArrival`. `test/SyntheticTrafficTest.java` demonstrates loading the fixture and verifies that the three customers complete all six orders, leave, and clear all service stations by second 240.
+
+The engine processes same-second arrivals in insertion order and isolates per-arrival operation failures in `automaticFailures()`; failed requests do not stop later arrivals in that batch. The default automatic strategy submits a ticket order and then visits the flatbread queue, collects the ticket when eligible, and leaves after both tasks finish. It is a small deterministic-seed demonstration behavior, not a measured traffic model.
