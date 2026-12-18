@@ -13,7 +13,8 @@ public final class TestSuite {
         run("SystemIntegrationTest", SystemIntegrationTest::run);
         run("SimulationRunnerTest", SimulationRunnerTest::run);
         run("LunchTest", LunchTest::run);
-        System.out.println("All 11 test groups passed.");
+        run("CanteenBusinessTest", CanteenBusinessTest::run);
+        System.out.println("All 12 test groups passed.");
     }
 
     private static void run(String name, Runnable test) {

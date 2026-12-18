@@ -1,5 +1,9 @@
 # 核心接口与实现
 
+> 本文件前半部分记录旧版调度演示契约。新版校园食堂由 `canteen.application.CanteenService` 统一提供业务操作，`canteen.simulation.SimulationEngine` 是纯 Java 实现；新 UI 不应调用旧 `OrderService`。详细签名、快照字段、事件类型和调用约定见 [`VISUALIZATION_API.md`](VISUALIZATION_API.md)。
+
+新版门面：`createCustomer`、`submitTicketOrder`、`joinQueue`、`leaveQueue`、`buyAtQueueWindow`、`collect`、`cancel`、`setWindowStatus`、`advance`、`snapshot`、`addListener`、`scheduleArrival`、`reset`。业务状态冲突抛 `CanteenRuleException`，非法参数抛 `IllegalArgumentException`。窗口与订单详情通过只读 `SimulationSnapshot` 获取。
+
 业务包名对应 `src/` 的一级目录。以下实现均为当前集成分支的可调用生产类，存储均为内存实现。
 
 | 契约 | 方法 | 正式实现 | 约定 |

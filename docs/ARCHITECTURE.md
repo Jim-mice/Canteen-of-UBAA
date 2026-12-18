@@ -1,6 +1,29 @@
 # 系统架构
 
-项目使用纯 JDK 构建，`src/` 下一级目录即 Java 包。A 负责用户、权限与订单，B 负责菜品容量配置和厨师资源，C 负责 FIFO 调度及仿真执行。`CanteenRuntime` 负责共享对象装配；命令行和 Swing 多端界面复用同一工厂。
+项目使用纯 JDK 构建。新版业务位于 `canteen.domain`、`canteen.application`、`canteen.simulation`、`canteen.api`、`canteen.config`，旧 `user/order/resource/scheduling` 仍供历史演示使用。新版入口由 `SimulationEngine` 统一协调，不依赖按金额分配厨师的旧规则。
+
+```mermaid
+classDiagram
+  Window <|-- QueueWindow
+  Window <|-- TicketWindow
+  Window *-- Dish
+  Window *-- ServiceStation
+  QueueWindow o-- Customer : FIFO queue IDs
+  TicketWindow o-- Order : ticket queue and ready list
+  Customer o-- Order : many orders
+  Order *-- OrderItem
+  OrderItem --> Dish
+  SimulationEngine ..|> CanteenService
+  SimulationEngine *-- Window
+  SimulationEngine *-- Customer
+  SimulationEngine *-- Order
+  SimulationEngine ..> SimulationClock
+  SimulationEngine ..> CustomerStrategy
+  SimulationEngine ..> SimulationSnapshot
+  SimulationEngine ..> SimulationListener
+```
+
+新版调用关系、生命周期和旧版隔离说明见 [`REALISTIC_CANTEEN.md`](REALISTIC_CANTEEN.md)。
 
 ## 模块依赖
 

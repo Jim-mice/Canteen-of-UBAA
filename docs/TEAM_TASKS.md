@@ -1,5 +1,9 @@
 # 模块分工与当前交付
 
+## 新版校园食堂核心业务（当前开发分支）
+
+主入口为 `canteen.application.CanteenService`，实现为 `canteen.simulation.SimulationEngine`。领域对象位于 `src/canteen/domain/`；默认八窗口配置在 `canteen.config.CanteenDefaults`；只读快照与观察事件位于 `canteen.api`。可视化请只依赖门面、快照和事件，接口约定见 `docs/VISUALIZATION_API.md`。新版分支正在替换旧演示规则，旧 GUI 暂未接入新版服务。
+
 | 模块 | 入口 | 当前实现 | 后续可扩展工作 |
 |---|---|---|---|
 | A：用户与权限 | `src/user/` | 用户继承模型、内存用户 Repository、通用组权限策略 | 真实身份认证、用户持久化 |
