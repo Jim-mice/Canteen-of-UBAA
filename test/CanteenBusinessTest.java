@@ -19,6 +19,7 @@ public final class CanteenBusinessTest {
         seededAutomaticArrivalsRepeat();
         automaticCustomersCompleteTheirVisit();
         failedAutomaticArrivalDoesNotDropBatch();
+        automaticQueueFailuresEmitQueueLeft();
         walkUpSupportsMultipleDishesAndStationEventsUseStationIds();
     }
     private static void multipleTicketOrdersAndQueueIndependence() {
@@ -93,6 +94,22 @@ public final class CanteenBusinessTest {
         eq(1,e.snapshot().orders().size(),"Orders following paused and sold-out failures are retained");
         eq("COMPLETED",e.snapshot().orders().get(0).status(),"Later valid arrival still executes");
         eq(2,e.automaticFailures().size(),"Both failed requests are diagnosable");
+    }
+    private static void automaticQueueFailuresEmitQueueLeft(){
+        var emptyQueue=new QueueWindow("Q","Sold out",List.of(new Dish("d","Dish",new java.math.BigDecimal("1"),Duration.ofSeconds(2),0)),1);
+        var soldOutEngine=new SimulationEngine(List.of(emptyQueue),11);List<canteen.api.SimulationEvent> soldOutEvents=new ArrayList<>();soldOutEngine.addListener(soldOutEvents::add);
+        soldOutEngine.scheduleArrival(new CustomerStrategy.Arrival(1,"Sold out customer","Q","d",1,false));soldOutEngine.advance(Duration.ofSeconds(1));
+        String soldOutCustomer=soldOutEngine.snapshot().customers().get(0).id();
+        check(soldOutEvents.stream().anyMatch(event->event.type()==SimulationEventType.QUEUE_LEFT&&Objects.equals(event.customerId(),soldOutCustomer)),"Sold-out automatic customer emits QUEUE_LEFT");
+
+        var queue=new QueueWindow("Q","Closing",List.of(new Dish("d","Dish",new java.math.BigDecimal("1"),Duration.ofSeconds(10),5)),1);
+        var closedEngine=new SimulationEngine(List.of(queue),12);List<canteen.api.SimulationEvent> closedEvents=new ArrayList<>();closedEngine.addListener(closedEvents::add);
+        String blockingCustomer=closedEngine.createCustomer("Blocking");closedEngine.joinQueue(blockingCustomer,"Q");closedEngine.buyAtQueueWindow(blockingCustomer,"d",1);
+        closedEngine.scheduleArrival(new CustomerStrategy.Arrival(1,"Waiting customer","Q","d",1,false));closedEngine.advance(Duration.ofSeconds(1));
+        String waitingCustomer=closedEngine.snapshot().customers().stream().filter(customer->customer.name().equals("Waiting customer")).findFirst().orElseThrow().id();
+        closedEngine.setWindowStatus("Q",Window.Status.CLOSED);closedEngine.advance(Duration.ofSeconds(1));
+        check(closedEvents.stream().anyMatch(event->event.type()==SimulationEventType.QUEUE_LEFT&&Objects.equals(event.customerId(),waitingCustomer)),"Customer removed by a closed window emits QUEUE_LEFT");
+        eq(canteen.domain.Customer.Status.LEFT,closedEngine.snapshot().customers().stream().filter(customer->customer.id().equals(waitingCustomer)).findFirst().orElseThrow().status(),"Closed-window customer can finish the visit cleanly");
     }
     private static void walkUpSupportsMultipleDishesAndStationEventsUseStationIds(){
         var q=new QueueWindow("Q","Queue",List.of(new Dish("a","A",new java.math.BigDecimal("2.00"),Duration.ofSeconds(2),5),new Dish("b","B",new java.math.BigDecimal("3.00"),Duration.ofSeconds(3),5)),1);

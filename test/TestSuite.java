@@ -12,6 +12,7 @@ public final class TestSuite {
         run("ResourceModuleTest", ResourceModuleTest::run);
         run("SystemIntegrationTest", SystemIntegrationTest::run);
         run("SimulationRunnerTest", SimulationRunnerTest::run);
+        run("LunchTest", LunchTest::run);
         run("CanteenBusinessTest", CanteenBusinessTest::run);
         run("SyntheticTrafficTest", SyntheticTrafficTest::run);
         System.out.println("All 13 test groups passed.");

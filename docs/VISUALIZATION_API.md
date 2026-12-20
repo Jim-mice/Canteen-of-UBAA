@@ -63,10 +63,12 @@ String customer = canteen.createCustomer("小明");
 String noodleOrder = canteen.submitTicketOrder(customer, "W5",
         List.of(new OrderRequest("beef-noodles", 1)));
 canteen.joinQueue(customer, "W1");
-// After leaving the physical queue, collect a ready ticket order:
+// Advance while the customer remains in the physical queue; beef noodles take 60 seconds.
+canteen.advance(Duration.ofSeconds(60));
+// The ticket order is now ready. Leave the physical queue before crossing to collect it.
 canteen.leaveQueue(customer);
 canteen.collect(customer, noodleOrder);
-canteen.advance(Duration.ofSeconds(45));
+canteen.leaveCanteen(customer);
 SimulationSnapshot current = canteen.snapshot();
 ```
 

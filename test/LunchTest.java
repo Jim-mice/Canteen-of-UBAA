@@ -31,7 +31,6 @@ public class LunchTest {
         check(t.orders.findByStatus(COMPLETED).size()==5);
         t.toggle(t.windows.get(7)); t.take(HUNAN_SPECIALTY); t.toggle(t.windows.get(7));
         check(t.remaining("007")==85);
-        System.out.println("PASS LunchTest");
     }
     static void layout(Component c){
         if(c instanceof Container p){p.doLayout();for(Component k:p.getComponents())layout(k);}

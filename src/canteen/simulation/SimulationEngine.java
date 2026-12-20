@@ -195,13 +195,13 @@ public final class SimulationEngine implements CanteenService {
                 if (!state.queueDone && state.queueOrderId==null && (customer.status()==Customer.Status.INSIDE || customer.status()==Customer.Status.IN_QUEUE)) {
                     Window target=windows.get(state.queueWindowId);
                     if (target==null || target.status()==Window.Status.CLOSED) {
-                        if (customer.status()==Customer.Status.IN_QUEUE) { ((QueueWindow)window(customer.queueWindowId())).leave(customerId); customer.exitQueue(); }
+                        if (customer.status()==Customer.Status.IN_QUEUE) leaveQueue(customerId);
                         automaticFailures.add("queue " + customerId + ": window unavailable"); state.queueDone=true;
                     } else if (target instanceof QueueWindow queue && queue.status()==Window.Status.OPEN) {
                         if (customer.status()==Customer.Status.INSIDE && !queue.queue().contains(customerId)) { queue.join(customerId); customer.queueAt(queue.id()); emit(SimulationEventType.QUEUE_JOINED,customerId,queue.id(),null,null,"Automatic customer joined queue"); }
                         if (Objects.equals(queue.first(),customerId) && queue.stations().stream().anyMatch(ServiceStation::idle)) {
                             try { state.queueOrderId=buyAtQueueWindow(customerId,state.queueDishId,state.queueQuantity); }
-                            catch (RuntimeException failure) { automaticFailures.add("walk-up " + customerId + ": " + failure); queue.leave(customerId); customer.exitQueue(); state.queueDone=true; }
+                            catch (RuntimeException failure) { automaticFailures.add("walk-up " + customerId + ": " + failure); leaveQueue(customerId); state.queueDone=true; }
                         }
                     }
                 }
