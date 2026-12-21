@@ -15,7 +15,8 @@ public final class TestSuite {
         run("LunchTest", LunchTest::run);
         run("CanteenBusinessTest", CanteenBusinessTest::run);
         run("SyntheticTrafficTest", SyntheticTrafficTest::run);
-        System.out.println("All 13 test groups passed.");
+        run("PixelLunchIntegrationTest", canteen.pixel.PixelLunchIntegrationTest::run);
+        System.out.println("All 14 test groups passed.");
     }
 
     private static void run(String name, Runnable test) {

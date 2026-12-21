@@ -1,6 +1,8 @@
-# 系统架构
+# 架构说明
 
-项目使用纯 JDK 构建。新版业务位于 `canteen.domain`、`canteen.application`、`canteen.simulation`、`canteen.api`、`canteen.config`，旧 `user/order/resource/scheduling` 仍供历史演示使用。新版入口由 `SimulationEngine` 统一协调，不依赖按金额分配厨师的旧规则。
+## 正式业务模型
+
+新版 `canteen.*` 是正式业务核心。`SimulationEngine` 实现 `CanteenService`，集中持有顾客、订单、窗口、库存、现场队列、叫号队列、工位和仿真时钟。UI、命令行、自动客流和测试通过服务接口操作，并通过只读快照及事件观察结果。
 
 ```mermaid
 classDiagram
@@ -8,110 +10,57 @@ classDiagram
   Window <|-- TicketWindow
   Window *-- Dish
   Window *-- ServiceStation
-  QueueWindow o-- Customer : FIFO queue IDs
-  TicketWindow o-- Order : ticket queue and ready list
-  Customer o-- Order : many orders
+  QueueWindow o-- Customer : FIFO queue
+  TicketWindow o-- Order : waiting and ready IDs
+  Customer o-- Order : multiple orders
   Order *-- OrderItem
   OrderItem --> Dish
   SimulationEngine ..|> CanteenService
   SimulationEngine *-- Window
   SimulationEngine *-- Customer
   SimulationEngine *-- Order
-  SimulationEngine ..> SimulationClock
   SimulationEngine ..> CustomerStrategy
   SimulationEngine ..> SimulationSnapshot
   SimulationEngine ..> SimulationListener
+  PixelLunch --> LunchScene : presentation
+  LunchScene --> SimulationEngine : one shared instance
+  LunchScene --> SimulationSnapshot : read only
+  LunchScene --> SimulationListener : events
 ```
 
-新版调用关系、生命周期和旧版隔离说明见 [`REALISTIC_CANTEEN.md`](REALISTIC_CANTEEN.md)。
+## 责任边界
 
-## 模块依赖
+- `CanteenService` 提供顾客、订单、排队、取餐、取消和窗口营业操作。
+- `SimulationEngine` 校验业务规则、推进仿真、处理到达、工位任务、完成与事件发布。
+- `SimulationSnapshot` 是不可变的观察数据，含顾客位置状态、每窗队列和订单 ID、工位进度、库存与订单。
+- `SimulationListener` 发布带仿真时间及顾客/窗口/订单/工位标识的业务事件。
+- `CustomerStrategy` 生成可复现的自动到达；手动场景与 CSV 也可调用相同 `scheduleArrival` 入口。
+- `canteen.pixel.LunchScene` 转换快照为像素角色位置，坐标平滑不影响核心状态。
 
-- `user`：用户继承模型、内存用户 Repository、基于用户组的访问策略。
-- `menu`、`config`：菜品定义与食堂窗口/厨师配置。
-- `order`：订单实体与状态转换、内存订单 Repository、订单提交、工作量计算。
-- `resource`：窗口/厨师对象、窗口 Repository、原子资源管理器和资源分配器。
-- `scheduling`：FIFO 等待队列、订单状态调度及资源分配调用。
-- `simulation`：共享仿真时钟、制作启动和完成处理、资源释放。
+## 关键规则
 
-```mermaid
-classDiagram
-  User <|-- RegularUser
-  User <|-- GroupUser
-  User *-- UserGroup : memberships
-  Order *-- User : submitter
-  Order *-- ResourceRequirement
-  Order --> DishType
-  DishDefinition --> DishType
-  DishDefinition o-- UserGroup : optional required group
-  Window *-- Chef
-  Window --> DishType : serves
-  ResourceAllocation o-- Window
-  ResourceAllocation o-- Chef
-  DefaultOrderService ..> UserRepository
-  DefaultOrderService ..> OrderRepository
-  DefaultOrderService ..> WindowAccessPolicy
-  DefaultOrderService ..> SchedulerService
-  DefaultOrderService ..> SimulationClock
-  DefaultSchedulerService ..> SchedulingStrategy
-  DefaultSchedulerService ..> ResourceAllocator
-  DefaultSchedulerService ..> ResourceManager
-  DefaultResourceAllocator ..|> ResourceAllocator
-  InMemoryResourceManager ..|> ResourceManager
-  InMemoryResourceManager ..> InMemoryWindowRepository
-  SimulationRunner ..> OrderRepository
-  SimulationRunner ..> ResourceManager
-  SimulationRunner ..> SimulationClock
-  CanteenRuntime ..> CanteenConfiguration
-  CanteenRuntime ..> OrderRepository
-  CanteenRuntime ..> ResourceManager
-  CanteenRuntime ..> ManualSimulationClock
-  UserTerminalPanel ..> OrderService
-  ChefTerminalPanel ..> WindowRepository
-  ChefTerminalPanel ..> ResourceManager
-  AdminTerminalPanel ..> SchedulerService
-  AdminTerminalPanel ..> SimulationRunner
-```
+W1–W4 为现场 FIFO 窗口，W5–W8 为叫号窗口。顾客拥有独立身份并可持有多笔叫号订单；业务引擎保证最多进入一个现场队伍。顾客在现场服务时不能转去领取餐品。窗口有多个独立工位时可以并行处理不同任务，单份任务的制作时间不会因工位数量缩短。叫号订单制作完成后不再占用工位，只有顾客领取后才完成。
 
-## 共享实例
+## UI 与引擎共享
 
-`CanteenRuntime.createDefault()` 只创建一份 `CanteenConfiguration`、`InMemoryOrderRepository`、`InMemoryResourceManager` 和 `ManualSimulationClock`。订单服务、调度器和仿真器引用同一个订单 Repository；资源分配器、调度器和仿真器引用同一个资源管理器；订单服务和仿真器引用同一个时钟。`WindowRepository` 与 `ResourceManager` 共享同一个配置 Repository。
-
-Swing 界面拆分为 `UserTerminalPanel`、`ChefTerminalPanel`、`AdminTerminalPanel` 和 `ProjectProgressPanel`。所有面板持有当前 Runtime 的只读访问或既有业务服务，不复制业务状态。Swing Timer 只在 EDT 刷新快照，不推进仿真时间。
-
-## 订单时序
+`CanteenDemoApplication` 启动像素 Swing 界面。像素场景仅建立一份 `SimulationEngine`，将同一对象同时作为 `CanteenService` 使用。单人和批量客流由 `scheduleArrival` 安排；仿真控制调用 `advance(Duration)`；订单、队列、库存、顾客状态、窗口状态、工位进度和曲线样本均由引擎快照或监听事件提供。
 
 ```mermaid
 sequenceDiagram
-  actor Customer as Registered User
-  participant OS as DefaultOrderService
-  participant UR as UserRepository
-  participant OR as Shared OrderRepository
-  participant SS as DefaultSchedulerService
-  participant RA as DefaultResourceAllocator
-  participant RM as Shared ResourceManager
-  participant SR as SimulationRunner
-  participant Clock as Shared ManualSimulationClock
-  Customer->>OS: submit(user, dish, amount, requirement)
-  OS->>UR: findById(user.id)
-  OS->>OS: check dish, group access, static capacity
-  OS->>OR: save(CREATED)
-  OS->>SS: enqueue(saved order)
-  SS->>OR: save(WAITING)
-  SS->>RA: tryAllocate(order, open candidate windows)
-  RA->>RM: reserve(order ID, chefs, window rule)
-  RM-->>RA: original ResourceAllocation
-  SS->>OR: save(ALLOCATED)
-  SS->>SR: start(order, original allocation)
-  SR->>OR: save(IN_PROGRESS)
-  SR->>Clock: read current time and await explicit advance
-  SR->>OR: save(COMPLETED)
-  SR->>RM: release(the same allocation object)
-  SR->>SS: scheduleAvailableOrders()
+  actor UI as PixelLunch
+  participant Scene as LunchScene adapter
+  participant Engine as SimulationEngine / CanteenService
+  participant Snapshot as SimulationSnapshot
+  UI->>Scene: single or batch arrival command
+  Scene->>Engine: scheduleArrival(...)
+  UI->>Scene: play or step
+  Scene->>Engine: advance(Duration)
+  Engine-->>Scene: SimulationListener events
+  Scene->>Engine: snapshot()
+  Engine-->>Scene: immutable state
+  Scene-->>UI: render state and queue/customer history
 ```
 
-## FIFO 行为与限制
+## 历史成果
 
-`FifoSchedulingStrategy` 保留入队顺序。若队首订单暂时无法分配，调度器停止本轮扫描，后续订单即使使用其他空闲资源也会等待，形成队首阻塞；这是当前明确保留的 FIFO 语义。释放资源后仿真器再次触发调度。
-
-启动回调失败时，调度器释放原始资源分配，尝试将已分配订单转成 `CANCELLED` 并保存，然后向上抛出原异常。完成持久化失败时，仿真器尝试取消订单并释放资源；清理失败通过 suppressed exception 附在原异常上。
+旧版 GPU 资源调度、`LunchLab` 双屏实验、旧 `CanteenRuntime` / `CanteenDemoFrame` 及早期模块保留为历史课程成果。它们不由新版演示入口组装；其调度结果不能被描述为新版食堂业务实验结果。

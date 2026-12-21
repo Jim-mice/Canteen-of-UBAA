@@ -1,66 +1,62 @@
 # Canteen of UBAA
 
-纯 Java 校园食堂业务建模与离散仿真项目。JDK 17 兼容，可运行于 JDK 25；不使用 Maven、数据库或第三方依赖。新版真实业务位于 `canteen.*`，旧调度实验和旧 GUI 保留为历史演示，不作为新版规则来源。
+Java 17 校园食堂业务建模与离散仿真课程项目。项目使用纯 JDK，不依赖 Maven、数据库或第三方库。新版 `canteen.*` 是正式业务核心；命令行、像素可视化、自动客流和 CSV 测试共享同一套业务模型与仿真规则。
 
 ## 快速开始
 
-在 Windows PowerShell 或 CMD 中，从项目根目录运行：
+在 Windows PowerShell 或 CMD 的仓库根目录运行：
 
 ```powershell
 .\build.bat
-.\run.bat
-.\test.bat
 .\run-demo.bat
-.\run-lunchdesk.bat
-.\run-lunchlab.bat
-.\run-realistic.bat
+.\test.bat
 ```
 
-JDK 17 或更高版本并将 `java`、`javac` 加入 PATH。`run-realistic.bat` 启动新版校园食堂端到端命令行示例；`run.bat` 保留旧规则历史演示；`run-demo.bat`、`run-lunchdesk.bat`、`run-lunchlab.bat` 是既有展示程序；`test.bat` 执行新旧回归测试。
+- `run-demo.bat`：启动像素风八窗口食堂演示台。
+- `run.bat`：启动新版命令行演示。
+- `run-lunchdesk.bat`：兼容启动入口，打开同一新版业务演示界面。
+- `run-lunchlab.bat`：运行独立保留的历史 LunchLab 双屏调度实验；其数据不代表新版食堂业务实验结果。
 
-当前开发分支：`feature/realistic-canteen`（基于 `integration/lunchlab`）。
+需要 JDK 17 或更新版本，并确保 `java`、`javac` 位于 `PATH`。脚本使用 `javac --release 17` 编译到被 `.gitignore` 排除的 `build/`。
 
-## 旧版午峰互动台与独立实验
+## 正式业务模型
 
-LunchDesk 是独立的午餐取号演示，包含窗口补料、库存、取消、取餐和可控播放。它使用简化的单服务位模型和演示时长，不改变原系统的订单金额工作量规则。LunchLab 是独立的四窗口合成调度对比实验，通过场景选择、暂停窗口和播放/步进观察两种策略。两者均为模拟数据，不接入真实用户、支付或现场业务。
+- 默认八个窗口：W1–W4 为现场排队窗口，W5–W8 为点餐叫号窗口。
+- 顾客由核心引擎分配唯一 ID，可持有多笔叫号订单；核心层保证同一顾客最多进入一个现场队伍。
+- 窗口包含独立服务工位。现场服务和叫号订单使用各自队列；叫号餐品制作完成后等待顾客实际取餐。
+- 操作通过 `canteen.application.CanteenService` 执行；时间通过 `SimulationEngine.advance(Duration)` 推进；状态通过只读 `SimulationSnapshot` 查询；事件由 `SimulationListener` 发布。
+- 默认价格、库存与制作时间是教学演示参数，不是实地测量数据。
 
-新增策略只在显式采用 `DishQueueStrategy` 时允许被资源阻塞的菜品队列跳过，以便其他菜品继续调度；默认策略保持原有 FIFO 行为。
+## 像素演示台
 
-## 多端演示工作台
+`run-demo.bat` 启动的像素场景保留了八个窗口、人物、工位和像素美术。场景数据从统一引擎快照读取，按钮将客流安排到同一引擎；工位进度、窗口队伍、待制作和待取餐状态均来自真实业务快照。右侧曲线展示食堂内顾客数及 W1–W8 的现场排队人数。
 
-运行 `.\run-demo.bat` 后可切换“用户端”“厨师端”“管理端”和“项目实现进度”。用户端真实调用订单服务，厨师端展示共享资源管理器中的窗口/厨师状态，管理端读取 Repository 与 FIFO 队列并手动推进同一仿真时钟。场景按钮调用真实系统服务；界面不伪造业务状态。
+像素人物位置插值属于展示效果，不承担业务状态。原 ZIP 中自行创建 `SimulationEngine`、本地维护顾客状态和进度的 `LunchScene` 业务逻辑没有接入。`LunchDesk` 和 `LunchSession` 仍保留为兼容演示与测试适配入口。
 
-厨师端展示真实的窗口状态、正在制作的订单及基于仿真时钟计算的进度；当前接口没有暴露具体厨师与订单的逐单映射。金额字段代表仿真工作量，不是支付金额。重置会确认后创建全新的共享运行时实例。
+## 测试
 
-## 新版核心业务
+```powershell
+.\test.bat
+```
 
-- 八个可配置窗口分为现场排队和点餐叫号两类；菜单、单价、库存、耗时与服务工位数来自配置。
-- 顾客可持有多笔叫号单；现场队伍 FIFO 且同一顾客至多加入一个队伍。排队时可下叫号单，但取餐前必须离队。
-- 叫号订单按窗口归属，不跨窗调度；多菜品库存先整体校验再扣减。取消仅适用于待制作单并恢复库存。
-- 工位按各餐品耗时顺序工作；空闲工位可并行，制作完成释放工位，叫号餐品进入待取直到顾客领取。
-- 统一 `CanteenService` / `SimulationEngine` 提供业务操作、可复现仿真、只读快照和事件订阅。
+脚本编译并运行统一 `TestSuite`。当前测试组包括配置、订单与用户、资源模块、统一业务生命周期、CSV 合成客流、LunchDesk 适配及像素 UI 集成测试。以本地 `test.bat` 的实际输出为验收结果。
 
-调用示例和快照/事件定义见 [`docs/VISUALIZATION_API.md`](docs/VISUALIZATION_API.md)。
-
-## 旧版系统能力（历史）
-
-- 用户必须登记；湖南特色菜通过用户组成员关系授权。
-- 订单服务验证用户、菜品、权限及永久资源容量，再保存订单并交给 FIFO 调度器。
-- 资源管理器原子分配同菜品窗口的空闲厨师；资源暂时不足时订单等待。
-- 仿真器按金额/厨师数计算制作时长，完成后保存状态、释放厨师并触发等待队列重试。
-- 默认资源为 8 个窗口、45 名厨师，牛肉面厨师分布为 3/3/2/2。
-
-## 结构
+## 主要结构
 
 ```text
-src/       原 OOP 模块、Swing 演示端及 lunchlab.LunchLab 实验
-test/      纯 Java 测试与集成测试（含午峰场景）
-docs/      架构、接口、模块说明和协作文档
-build/     本地生成的 class 文件，不提交
+src/canteen/api/           快照、事件及监听器
+src/canteen/application/   CanteenService 门面
+src/canteen/domain/        顾客、订单、菜品、窗口、工位
+src/canteen/simulation/    唯一 SimulationEngine
+src/canteen/pixel/         像素场景和 Swing 展示适配器
+src/                       命令行、兼容 Swing 与 LunchLab 入口
+test/                      纯 Java 测试和统一 TestSuite
+testdata/                  可复现 CSV 客流样例
+docs/                      架构、接口和运行说明
 ```
 
-详见 [`docs/SYSTEM_INTEGRATION.md`](docs/SYSTEM_INTEGRATION.md)、[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) 和 [`docs/INTERFACES.md`](docs/INTERFACES.md)。
+## 历史代码边界
 
-## 当前限制
+旧 `user/order/resource/scheduling` 包、`CanteenRuntime` / `CanteenDemoFrame` 及 `LunchLab` 作为历史课程成果保留，不参与新版食堂正式入口。旧 GPU 资源调度结果不得解释为新版食堂业务结果。
 
-新版目前为单线程内存离散仿真；自动顾客策略仅用于演示，营业参数为合成配置而非实地测量。未实现真实支付、身份认证、持久化或 GUI 新版接入。
+详情见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)、[`docs/SYSTEM_INTEGRATION.md`](docs/SYSTEM_INTEGRATION.md) 和 [`docs/VISUALIZATION_API.md`](docs/VISUALIZATION_API.md)。
