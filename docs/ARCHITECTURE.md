@@ -1,78 +1,66 @@
-# 系统架构
+# 架构说明
 
-项目不设置 Maven 标准源码根或额外架构层。`src/` 中的一级目录就是 Java 包，各实现类直接放在对应模块。
+## 正式业务模型
 
-## 模块职责
-
-- `user`：用户继承类型、用户组、用户 Repository 契约与窗口访问策略。
-- `menu`：菜品类型和不可变菜品配置。
-- `order`：订单及状态、资源需求、订单服务与 Repository 契约、工作量计算接口和拒绝异常。
-- `resource`：窗口、厨师、资源分配结果、资源分配/管理接口与窗口 Repository。
-- `scheduling`：调度服务和调度顺序策略接口。
-- `simulation`：仿真时钟接口。
-- `config`：默认菜单、窗口和厨师资源配置。
-- `CanteenApplication.java`：默认包中的启动入口。
-
-应用契约通过类型引用协作：订单模块使用用户、菜品与调度接口；调度模块使用订单和资源接口；资源模块依赖订单与菜品；配置模块装配用户组、菜品和窗口对象。领域对象不依赖 Repository 实现。当前只定义接口，不实现业务调度或持久化。
-
-## 核心对象关系
+新版 `canteen.*` 是正式业务核心。`SimulationEngine` 实现 `CanteenService`，集中持有顾客、订单、窗口、库存、现场队列、叫号队列、工位和仿真时钟。UI、命令行、自动客流和测试通过服务接口操作，并通过只读快照及事件观察结果。
 
 ```mermaid
 classDiagram
-  User <|-- RegularUser
-  User <|-- GroupUser
-  User *-- UserGroup : memberships
-  Order *-- User : submitter
-  Order *-- ResourceRequirement
-  Order --> DishType
-  DishDefinition --> DishType
-  DishDefinition o-- UserGroup : optional permission
-  Window *-- Chef
-  Window --> DishType : serves
-  ResourceAllocation o-- Window
-  ResourceAllocation o-- Chef
-  SchedulerService ..> SchedulingStrategy
-  SchedulerService ..> ResourceAllocator
-  ResourceAllocator ..> ResourceManager
-  OrderService ..> OrderRepository
-  OrderService ..> SchedulerService
-  WindowAccessPolicy ..> User
-  WindowAccessPolicy ..> DishDefinition
-  UserRepository ..> User
-  OrderRepository ..> Order
-  WindowRepository ..> Window
+  Window <|-- QueueWindow
+  Window <|-- TicketWindow
+  Window *-- Dish
+  Window *-- ServiceStation
+  QueueWindow o-- Customer : FIFO queue
+  TicketWindow o-- Order : waiting and ready IDs
+  Customer o-- Order : multiple orders
+  Order *-- OrderItem
+  OrderItem --> Dish
+  SimulationEngine ..|> CanteenService
+  SimulationEngine *-- Window
+  SimulationEngine *-- Customer
+  SimulationEngine *-- Order
+  SimulationEngine ..> CustomerStrategy
+  SimulationEngine ..> SimulationSnapshot
+  SimulationEngine ..> SimulationListener
+  PixelLunch --> LunchScene : presentation
+  LunchScene --> SimulationEngine : one shared instance
+  LunchScene --> SimulationSnapshot : read only
+  LunchScene --> SimulationListener : events
 ```
 
-## 下单到完成的预期协作
+## 责任边界
+
+- `CanteenService` 提供顾客、订单、排队、取餐、取消和窗口营业操作。
+- `SimulationEngine` 校验业务规则、推进仿真、处理到达、工位任务、完成与事件发布。
+- `SimulationSnapshot` 是不可变的观察数据，含顾客位置状态、每窗队列和订单 ID、工位进度、库存与订单。
+- `SimulationListener` 发布带仿真时间及顾客/窗口/订单/工位标识的业务事件。
+- `CustomerStrategy` 生成可复现的自动到达；手动场景与 CSV 也可调用相同 `scheduleArrival` 入口。
+- `canteen.pixel.LunchScene` 转换快照为像素角色位置，坐标平滑不影响核心状态。
+
+## 关键规则
+
+W1–W4 为现场 FIFO 窗口，W5–W8 为叫号窗口。顾客拥有独立身份并可持有多笔叫号订单；业务引擎保证最多进入一个现场队伍。顾客在现场服务时不能转去领取餐品。窗口有多个独立工位时可以并行处理不同任务，单份任务的制作时间不会因工位数量缩短。叫号订单制作完成后不再占用工位，只有顾客领取后才完成。
+
+## UI 与引擎共享
+
+`CanteenDemoApplication` 启动像素 Swing 界面。像素场景仅建立一份 `SimulationEngine`，将同一对象同时作为 `CanteenService` 使用。单人和批量客流由 `scheduleArrival` 安排；仿真控制调用 `advance(Duration)`；订单、队列、库存、顾客状态、窗口状态、工位进度和曲线样本均由引擎快照或监听事件提供。
 
 ```mermaid
 sequenceDiagram
-  actor User
-  participant OS as OrderService
-  participant OR as OrderRepository
-  participant SS as SchedulerService
-  participant ST as SchedulingStrategy
-  participant AP as WindowAccessPolicy
-  participant RA as ResourceAllocator
-  participant RM as ResourceManager
-  participant Runner as Simulation Runner (future)
-  User->>OS: submit dish, amount, requirement
-  OS->>OR: save order
-  OS->>SS: enqueue order
-  SS->>ST: order waiting orders
-  SS->>AP: check dish access
-  SS->>RA: try allocate
-  RA->>RM: reserve chefs and windows
-  alt resources are available
-    RM-->>RA: allocation
-    SS-->>OS: allocated order
-    Runner->>RM: release allocation on completion
-  else resources are busy
-    RM-->>RA: empty allocation
-    SS-->>OS: waiting order
-  end
+  actor UI as PixelLunch
+  participant Scene as LunchScene adapter
+  participant Engine as SimulationEngine / CanteenService
+  participant Snapshot as SimulationSnapshot
+  UI->>Scene: single or batch arrival command
+  Scene->>Engine: scheduleArrival(...)
+  UI->>Scene: play or step
+  Scene->>Engine: advance(Duration)
+  Engine-->>Scene: SimulationListener events
+  Scene->>Engine: snapshot()
+  Engine-->>Scene: immutable state
+  Scene-->>UI: render state and queue/customer history
 ```
 
-## 默认容量
+## 历史成果
 
-`config.CanteenConfiguration.defaults()` 定义 8 个窗口和 45 名厨师：牛肉面 4 窗口按 3/3/2/2 分配；馄饨 2 窗口各 10 人；黄焖鸡 10 人；湘里湘外 5 人。湘里湘外要求 `user.UserGroup.HUNAN` 成员资格，其余菜品不要求专属用户组。
+旧版 GPU 资源调度、`LunchLab` 双屏实验、旧 `CanteenRuntime` / `CanteenDemoFrame` 及早期模块保留为历史课程成果。它们不由新版演示入口组装；其调度结果不能被描述为新版食堂业务实验结果。

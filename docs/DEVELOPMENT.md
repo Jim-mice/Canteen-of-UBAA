@@ -1,29 +1,41 @@
 # 开发指南
 
-## 环境要求
+## 环境
 
-- 安装 JDK 17 或更高版本；Java 语言/API 兼容基线为 17，支持 JDK 25。
-- 将 JDK 的 `bin` 目录加入 PATH，确保 `java`、`javac` 可用。
-- 不需要 Maven、Gradle、Python、测试框架或第三方库。
+- JDK 17 或更新版本；源码由 javac --release 17 编译，也支持 JDK 25。
+- Windows PowerShell、CMD 均可从仓库根目录运行批处理脚本。
+- 不需要 Maven、Gradle、Python 或第三方测试库。
 
-## IDE 导入
+## IDE
 
-在 VS Code 或 IntelliJ IDEA 中直接打开仓库根目录。项目没有 Maven/Gradle 项目模型；如 IDE 要求指定源目录，将 `src/` 标记为源码目录、`test/` 标记为测试源码目录，并使用 JDK 17 语言级别。包目录位于 `src/` 下一级，测试程序使用默认包。
+VS Code 或 IntelliJ IDEA 直接打开仓库根目录。项目不使用 Maven/Gradle 模型；将 src/ 标记为 Sources、test/ 标记为 Tests，语言级别设为 Java 17。当前业务核心位于 src/canteen/，Swing 兼容入口和 LunchDesk 位于 src/ 默认包。旧 config/menu/order/resource/scheduling/user/simulation 包为历史模块，不是新版业务依赖。
 
-## 编译、运行、测试
+## 编译、测试和运行
 
-从项目根目录使用 Windows PowerShell、CMD 或双击脚本：
+PowerShell 命令：
 
-```powershell
-.\build.bat
-.\run.bat
-.\test.bat
-```
+    .\build.bat
+    .\test.bat
+    .\run.bat
+    .\run-demo.bat
+    .\run-realistic.bat
+    .\run-lunchdesk.bat
+    .\run-lunchlab.bat
 
-`build.bat` 递归编译 `src/` 并清理重建 `build/`；`run.bat` 成功编译后执行 `CanteenApplication`；`test.bat` 先编译正式源码，再编译测试类并运行 `CanteenConfigurationTest.main()`，该入口会调用订单测试。脚本返回非零退出码表示失败。
+- build.bat 清理并编译 src/；test.bat 重新构建、编译 test/ 并运行 14 个测试组。
+- run.bat 启动新版 canteen.* 命令行演示。
+- run-demo.bat 启动像素风八窗口 Swing 演示台；它使用 canteen.* 快照和业务事件。
+- run-lunchdesk.bat 保留为兼容别名，启动同一像素演示入口。
+- run-realistic.bat 是新版 CLI 兼容入口。
+- run-lunchlab.bat 只启动独立历史调度实验，输出不属于新版业务场景。
 
-## 新增类与协作
+Swing 按钮操作与播放定时器在 EDT 上串行执行。播放时 Timer 显式推进同一个 SimulationEngine，随后从 SimulationSnapshot 刷新；停止播放不会后台推进仿真。
 
-把类直接放入对应业务模块目录，并声明匹配的包名，例如 `src/order/NewOrderPolicy.java` 声明 `package order;`。测试类放 `test/`；新增测试后，在 `test/CanteenConfigurationTest.java` 的 `main()` 中调用其 `run()`。接口变更同步维护 `docs/INTERFACES.md`。
+## 开发约定
 
-使用独立 Git 分支完成任务，提交前运行 `test.bat` 并检查 `git status`。不要提交 `build/`、`.class` 文件、IDE 缓存、个人配置或凭证。通过 Pull Request 协作，不要改写共享分支历史。
+- 新版正式业务只改 canteen.*，不要把第二份库存、订单、队伍或时钟放进展示层。
+- 可视化操作通过 CanteenService，状态读取 SimulationSnapshot，日志通过 SimulationListener。
+- 新测试放在 test/ 并登记到 TestSuite.main()；CSV 合成客流保存在 testdata/。
+- 订单转换和排队、窗口状态、库存等约束由业务引擎负责。
+- 修改快照/事件和界面调用时同步更新 docs/VISUALIZATION_API.md、docs/SYSTEM_INTEGRATION.md。
+- 不提交 build/、*.class、IDE 缓存或本地临时文件。

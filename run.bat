@@ -9,5 +9,6 @@ if errorlevel 1 (
     exit /b 1
 )
 
-java -cp "%~dp0build" CanteenApplication
+chcp 65001 >nul
+java -Dfile.encoding=UTF-8 -cp "%~dp0build" CanteenApplication
 exit /b %ERRORLEVEL%

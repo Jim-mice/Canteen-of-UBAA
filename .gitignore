@@ -1,5 +1,14 @@
 build/
 *.class
+LunchLab.zip
+pixel.zip
+pixel(1).zip
+PixelLunch-v1.zip
+*.jar
+preview.png
+result.png
+verify/
+**/verify/
 .idea/
 .vscode/
 *.iml
